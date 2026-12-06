@@ -727,11 +727,201 @@
     return { results: results, ranking: ranking, breakeven: pairs, sensitivity: sens };
   }
 
+  function winnerFlipRentSwing(offers, cmp) {
+    if (!cmp) cmp = compare(offers);
+    if (cmp.ranking.length < 2) return null;
+    var first = cmp.ranking[0];
+    var second = cmp.ranking[1];
+    var gap = second.gap_to_best_month;
+    var secondOffer = offers[second.index];
+    var flipAmount = Math.ceil(gap * 100) / 100;
+    var secondCanDrop = secondOffer.rent_per_month >= gap;
+    var summary;
+    if (gap <= 0) {
+      summary = first.label + ' and ' + second.label + ' are tied; any rent difference flips the winner.';
+    } else if (secondCanDrop) {
+      summary = 'Winner flips if ' + first.label + ' rent rises by ' + money(flipAmount) +
+        '/month (or ' + second.label + ' rent drops by ' + money(flipAmount) + '/month).';
+    } else {
+      summary = 'Winner flips if ' + first.label + ' rent rises by ' + money(flipAmount) +
+        '/month (even $0 rent on ' + second.label + ' would not overtake it alone).';
+    }
+    return {
+      winner_label: first.label,
+      runner_up_label: second.label,
+      gap_month: gap,
+      rent_swing_month: flipAmount,
+      runner_up_drop_sufficient: secondCanDrop,
+      about_tied: second.about_tied,
+      fragile_at_200: cmp.sensitivity[first.index].fragile || cmp.sensitivity[second.index].fragile,
+      summary: summary
+    };
+  }
+
+  /* ===================== CORE: shareable URL state ===================== */
+  function toBase64Url(str) {
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(str, 'utf8').toString('base64')
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+    var bytes;
+    if (typeof TextEncoder !== 'undefined') {
+      bytes = new TextEncoder().encode(str);
+    } else {
+      var utf8 = unescape(encodeURIComponent(str));
+      bytes = new Array(utf8.length);
+      for (var i = 0; i < utf8.length; i++) bytes[i] = utf8.charCodeAt(i);
+    }
+    var bin = '';
+    for (var j = 0; j < bytes.length; j++) bin += String.fromCharCode(bytes[j]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function fromBase64Url(b64) {
+    if (typeof b64 !== 'string' || !b64 || !/^[A-Za-z0-9_-]+$/.test(b64)) return null;
+    var norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+    while (norm.length % 4) norm += '=';
+    try {
+      if (typeof Buffer !== 'undefined') {
+        return Buffer.from(norm, 'base64').toString('utf8');
+      }
+      var bin = atob(norm);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      if (typeof TextDecoder !== 'undefined') {
+        return new TextDecoder('utf-8').decode(bytes);
+      }
+      return decodeURIComponent(escape(bin));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function stripCommentKeys(obj) {
+    if (!isObj(obj)) return obj;
+    var clean = {};
+    Object.keys(obj).forEach(function (k) {
+      if (k.charAt(0) !== '_') clean[k] = obj[k];
+    });
+    return clean;
+  }
+
+  function encodeShareState(input) {
+    var list = Array.isArray(input) ? input : (isObj(input) && Array.isArray(input.offers) ? input.offers : []);
+    var cleaned = list.filter(isObj).map(stripCommentKeys);
+    return toBase64Url(JSON.stringify({ v: 1, offers: cleaned }));
+  }
+
+  function decodeShareState(encoded) {
+    if (typeof encoded !== 'string' || !encoded.trim()) return null;
+    var text = encoded.trim();
+    var jsonStr = (text.charAt(0) === '{' || text.charAt(0) === '[') ? text : fromBase64Url(text);
+    if (!jsonStr) return null;
+    var parsed;
+    try { parsed = JSON.parse(jsonStr); } catch (e) { return null; }
+    var list = Array.isArray(parsed) ? parsed : (isObj(parsed) && Array.isArray(parsed.offers) ? parsed.offers : null);
+    if (!Array.isArray(list) || list.length === 0) return null;
+    var validObjs = list.filter(isObj);
+    if (!validObjs.length) return null;
+    return { v: 1, offers: validObjs };
+  }
+
+  function extractParam(segment, names) {
+    if (!segment) return null;
+    var clean = segment.replace(/^[?#]/, '');
+    if (!clean) return null;
+    var parts = clean.split('&');
+    for (var n = 0; n < names.length; n++) {
+      var prefix = names[n] + '=';
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].indexOf(prefix) === 0) {
+          var raw = parts[i].slice(prefix.length);
+          try { return decodeURIComponent(raw); } catch (e) { return raw; }
+        }
+      }
+    }
+    return null;
+  }
+
+  function parseShareUrl(urlOrFragment) {
+    if (typeof urlOrFragment !== 'string' || !urlOrFragment.trim()) return null;
+    var s = urlOrFragment.trim();
+    var hashIdx = s.indexOf('#');
+    var hashPart = hashIdx >= 0 ? s.slice(hashIdx + 1) : '';
+    var beforeHash = hashIdx >= 0 ? s.slice(0, hashIdx) : s;
+    var qIdx = beforeHash.indexOf('?');
+    var queryPart = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : '';
+    var payload = extractParam(hashPart, ['state', 'offers']) || extractParam(queryPart, ['offers', 'state']);
+    if (!payload) return null;
+    return decodeShareState(payload);
+  }
+
+  function buildShareUrl(baseUrl, offers) {
+    var base = String(baseUrl || '').split('#')[0];
+    var qIdx = base.indexOf('?');
+    if (qIdx >= 0) {
+      var kept = base.slice(qIdx + 1).split('&').filter(function (part) {
+        return part && part.indexOf('offers=') !== 0 && part.indexOf('state=') !== 0;
+      });
+      base = base.slice(0, qIdx) + (kept.length ? '?' + kept.join('&') : '');
+    }
+    return base + '#state=' + encodeShareState(offers);
+  }
+
+  function formatItemsForTextarea(list, allowTaxable) {
+    if (!Array.isArray(list)) return '';
+    return list.map(function (item) {
+      if (!isObj(item)) return '';
+      var line = (item.name != null ? String(item.name) : '') + ', ' +
+        (item.amount != null ? String(item.amount) : '');
+      if (allowTaxable && item.taxable === false) line += ', untaxed';
+      return line;
+    }).filter(Boolean).join('\n');
+  }
+
+  function offerToCardState(raw) {
+    raw = isObj(raw) ? raw : {};
+    var city = raw.city != null ? String(raw.city) : '';
+    var preset = findPreset(city)[1];
+    var isSalary = raw.annual_salary != null && raw.hourly_rate == null && raw.hours_per_week == null;
+    var commute = isObj(raw.commute) ? raw.commute : {};
+    var mode = commute.mode || (raw.arrangement === 'remote' ? 'none' : 'transit');
+    var rentIsPreset = (raw.rent_per_month === undefined || raw.rent_per_month === null) && !!preset;
+    var transitIsPreset = mode === 'transit' &&
+      (commute.transit_pass_per_month === undefined || commute.transit_pass_per_month === null) && !!preset;
+    return {
+      label: raw.label != null ? String(raw.label) : '',
+      city: city,
+      province: raw.province != null ? String(raw.province) : (preset ? preset.province : ''),
+      pay_style: isSalary ? 'salary' : 'hourly',
+      hourly_rate: raw.hourly_rate != null ? String(raw.hourly_rate) : '',
+      hours_per_week: raw.hours_per_week != null ? String(raw.hours_per_week) : '',
+      annual_salary: raw.annual_salary != null ? String(raw.annual_salary) : '',
+      term_weeks: raw.term_weeks != null ? String(raw.term_weeks) : '16',
+      arrangement: raw.arrangement || 'onsite',
+      rent: rentIsPreset ? '' : (raw.rent_per_month != null ? String(raw.rent_per_month) : ''),
+      rent_preset: rentIsPreset,
+      mode: mode,
+      transit: transitIsPreset ? '' : (commute.transit_pass_per_month != null ? String(commute.transit_pass_per_month) : ''),
+      transit_preset: transitIsPreset,
+      km: commute.km_per_day != null ? String(commute.km_per_day) : '',
+      cost_km: commute.cost_per_km != null ? String(commute.cost_per_km) : '',
+      parking: commute.parking_per_month != null ? String(commute.parking_per_month) : '',
+      days: commute.days_per_week != null ? String(commute.days_per_week) : '',
+      other: formatItemsForTextarea(raw.other_monthly, false),
+      moving: formatItemsForTextarea(raw.moving_costs, false),
+      lumps: formatItemsForTextarea(raw.lump_sums, true)
+    };
+  }
+
   var CORE = {
     TABLES: TABLES, PRESETS: PRESETS, TIE_THRESHOLD: TIE_THRESHOLD, RENT_SHIFT: RENT_SHIFT,
     findPreset: findPreset, validate: validate, round2: round2, money: money,
     computeOffer: computeOffer, rank: rank, breakeven: breakeven, breakevenText: breakevenText,
-    sensitivity: sensitivity, compare: compare, withPay: withPay
+    sensitivity: sensitivity, compare: compare, withPay: withPay,
+    winnerFlipRentSwing: winnerFlipRentSwing,
+    encodeShareState: encodeShareState, decodeShareState: decodeShareState,
+    parseShareUrl: parseShareUrl, buildShareUrl: buildShareUrl, offerToCardState: offerToCardState
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = CORE;
@@ -1155,10 +1345,62 @@
     out.textContent = text;
   }
 
+  function setShareStatus(text) {
+    var el = $('#share-status');
+    if (el) el.textContent = text;
+  }
+
+  function isCardBlank(r) {
+    return !String(r.label || '').trim() && !String(r.city || '').trim() && r.hourly_rate == null && r.annual_salary == null;
+  }
+
+  function loadSharedFromUrl() {
+    var decoded = parseShareUrl(window.location.href);
+    if (!decoded || !decoded.offers.length) return false;
+    while (offersEl.firstChild) offersEl.removeChild(offersEl.firstChild);
+    var loaded = decoded.offers.slice(0, MAX_OFFERS);
+    loaded.forEach(function (raw) { addCard(offerToCardState(raw)); });
+    $('#example-note').hidden = true;
+    update();
+    var note = 'Loaded ' + loaded.length + ' shared offer' + (loaded.length === 1 ? '' : 's') + ' from link.';
+    if (decoded.offers.length > MAX_OFFERS) {
+      note += ' (Showing first ' + MAX_OFFERS + ' of ' + decoded.offers.length + '.)';
+    }
+    setShareStatus(note);
+    return true;
+  }
+
+  function copyShareLink() {
+    var raws = Array.prototype.map.call(offersEl.children, readCard).filter(function (r) { return !isCardBlank(r); });
+    if (!raws.length) {
+      setShareStatus('Fill in at least one offer before copying a link.');
+      return;
+    }
+    var url = buildShareUrl(window.location.href, raws);
+    try {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', url);
+      } else {
+        window.location.hash = url.split('#')[1];
+      }
+    } catch (e) { /* ignore file:// restrictions */ }
+    var doneMsg = 'Shareable link copied (' + raws.length + ' offer' + (raws.length === 1 ? '' : 's') + ').';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () {
+        setShareStatus(doneMsg);
+      }, function () {
+        setShareStatus('Link updated in the address bar (copy it from there).');
+      });
+    } else {
+      setShareStatus('Link updated in the address bar (copy it from there).');
+    }
+  }
+
   function loadExample() {
     while (offersEl.firstChild) offersEl.removeChild(offersEl.firstChild);
     EXAMPLE.forEach(function (s) { addCard(s); });
     update();
+    setShareStatus('');
     $('#example-note').hidden = false;
     $('#results-h').focus();
   }
@@ -1172,9 +1414,16 @@
       if (card) card.querySelector('[data-f="label"]').focus();
     });
     $('#load-example').addEventListener('click', loadExample);
+    var copyBtn = $('#copy-link');
+    if (copyBtn) copyBtn.addEventListener('click', copyShareLink);
     $('#be-run').addEventListener('click', runBreakeven);
-    addCard();
-    update();
+    window.addEventListener('hashchange', function () {
+      loadSharedFromUrl();
+    });
+    if (!loadSharedFromUrl()) {
+      addCard();
+      update();
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

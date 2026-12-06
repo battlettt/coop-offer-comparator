@@ -7,8 +7,13 @@ is not the number that matters.
 - A Python 3.12 command-line tool that uses only the standard library: no
   dependencies, no API keys, no network calls.
 - A static browser demo in [`docs/`](docs/) whose math is tested to match
-  the Python exactly. Live at
+  the Python exactly, with URL-encoded shareable comparison links
+  (`#state=...` / `?offers=...`) that need no backend or account. Live at
   <https://battlettt.github.io/coop-offer-comparator/>.
+- A **WaterlooWorks Chrome Manifest V3 extension** in [`extension/`](extension/)
+  that injects take-home estimates directly onto `waterlooworks.uwaterloo.ca`
+  job postings and ranking pages using the exact same bit-identical math engine
+  (zero external network calls, `connect-src 'none'`).
 - Plain-English lessons in [`docs/money-concepts.md`](docs/money-concepts.md).
 
 > **Disclaimer: these are estimates, not payroll, tax or financial advice.**
@@ -209,6 +214,42 @@ union dues, and any other job you had earlier in the same year. Withholding
 also differs from the tax you finally owe. Many students who work only one
 or two terms get a refund at tax time. Treat every figure as an estimate.
 
+## WaterlooWorks Chrome extension (Manifest V3)
+
+The [`extension/`](extension/) folder contains a self-contained Chrome MV3
+extension targeting `https://waterlooworks.uwaterloo.ca/*` with zero external
+network calls (`connect-src 'none'`) and only the `storage` permission.
+
+- **On job posting pages:** parses job title, employer, job ID, compensation
+  (`$28.50/hr`, `$5,200/month`, `$21,000/term`, ranges, annual salaries, and
+  signing/relocation lump sums), work location and province (Ontario, BC,
+  Quebec, Alberta defaults), arrangement, and term length (16/24/32 weeks).
+  Injects a compact **Take-Home Estimate Badge & Drawer** showing monthly net
+  pay after tax, CPP/QPP, EI, QPIP, rent, and transit, with live-editable
+  assumptions.
+- **Save to Compare:** saves postings locally (`chrome.storage.local`), ranks
+  saved postings side-by-side by monthly take-home pay, and calculates the
+  exact monthly rent swing that would flip the winner.
+- **On Co-op Rankings pages:** injects inline monthly take-home badges onto
+  matched ranking rows plus a summary banner showing #1 by take-home and the
+  rent flip margin.
+- **Toolbar popup:** lists all saved postings ranked by monthly take-home with
+  one-click **Export JSON** (directly compatible with `python -m coop_compare`)
+  and **Open in Comparator** (opens the web calculator preloaded via `#state=...`).
+
+**Load unpacked in Chrome:**
+
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Click **Load unpacked** and select the `extension/` folder.
+3. Visit any posting or rankings page on `waterlooworks.uwaterloo.ca`.
+
+## Shareable comparison links (browser demo)
+
+In the browser calculator (`docs/index.html`), click **Copy shareable link** to
+encode all entered offers into a `#state=...` URL fragment (the calculator also
+accepts `?offers=...`). Anyone who opens the link gets the full multi-offer
+comparison immediately, with everything still computed locally in the browser.
+
 ## Project structure
 
 ```
@@ -223,12 +264,21 @@ coop_compare/        Python package (standard library only)
   example.py         the SYNTHETIC EXAMPLE written by `init`
 docs/
   index.html, app.js browser demo (GitHub Pages: main /docs); app.js ports the math
+                     and adds URL-encoded shareable comparison links (#state= / ?offers=)
   money-concepts.md  plain-English lessons for beginners
   CHAPTER.md         portfolio chapter thesis + figure description
   figure.svg         gross vs take-home chart (SYNTHETIC EXAMPLE, generated)
+extension/           WaterlooWorks Chrome Manifest V3 extension (connect-src 'none')
+  manifest.json      MV3 manifest targeting waterlooworks.uwaterloo.ca/*
+  engine.js          pure JS engine synced verbatim with docs/app.js CORE
+  extractors.js      WaterlooWorks job posting & ranking DOM/compensation parsers
+  content.js         Take-Home Estimate Badge & Drawer + Rankings page overlay
+  overlay.css        namespaced light/dark overlay styles
+  popup.html, .js    ranked saved postings popup with JSON export & comparator link
+  icons/             16px, 48px, 128px PNG extension icons
 samples/offers.json  two SYNTHETIC EXAMPLE offers
 tools/make_figure.py regenerates docs/figure.svg from the calculator
-tests/               unittest suite, fixtures, and the Node parity runner
+tests/               unittest suite, fixtures, Node parity, share-URL & extension tests
 ```
 
 ## Running the tests
@@ -242,10 +292,12 @@ cap, annualising, net and take-home, moving costs and lump sums, ranking
 and the about-tied rule, break-even (each result is checked by computing
 take-home again at that pay), sensitivity, presets and where numbers came
 from, every validation error, all four report formats, the CLI, the docs,
-and **demo parity**. For parity, `tests/js_runner.js` runs `docs/app.js` under
-Node on shared fixtures, and the tests check that every issue, number,
-ranking and verdict matches Python exactly (the floats are bit-identical).
-The parity tests need `node` on your PATH. Without it they are skipped.
+**shareable URL state round-trips**, **WaterlooWorks compensation/location/DOM
+extractors**, **MV3 manifest & CSP checks**, and **Python <-> JS bit-identical
+parity** across both `docs/app.js` and `extension/engine.js`. For parity and JS
+tests, `tests/js_runner.js` runs under Node on shared fixtures and checks that
+every issue, number, ranking and verdict matches Python bit-for-bit. Node tests
+need `node` on your PATH; without it they are skipped.
 
 ## Disclaimer
 

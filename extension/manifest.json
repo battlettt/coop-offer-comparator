@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Co-op Offer Comparator for WaterlooWorks",
+  "version": "1.0.0",
+  "description": "Estimate real monthly take-home pay after Canadian tax, CPP/QPP, EI, rent and transit directly on WaterlooWorks job postings and rankings. Estimates only.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://waterlooworks.uwaterloo.ca/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Co-op Offer Comparator (WaterlooWorks)",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://waterlooworks.uwaterloo.ca/*"
+      ],
+      "js": [
+        "engine.js",
+        "extractors.js",
+        "content.js"
+      ],
+      "css": [
+        "overlay.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
